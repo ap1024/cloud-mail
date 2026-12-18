@@ -108,7 +108,7 @@
                     </template>
                     <el-dropdown-item @click="openAccountList(props.row.userId)" >{{ $t('account') }}</el-dropdown-item>
                     <el-dropdown-item @click="openDetails(props.row)" >{{ $t('details') }}</el-dropdown-item>
-                    <el-dropdown-item @click="createUserToken(props.row)" >{{ $t('apiToken') }}</el-dropdown-item>
+                    <el-dropdown-item @click="openUserToken(props.row)" >{{ $t('apiToken') }}</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -305,21 +305,46 @@
     <el-dialog class="token-dialog" v-model="tokenShow" :title="$t('apiToken')" @closed="resetTokenForm">
       <div class="token-box">
         <div class="token-user">{{ tokenUser.email }}</div>
-        <el-input v-model="tokenValue" readonly>
-          <template #append>
-            <el-button @click="copyToken">{{ $t('copy') }}</el-button>
-          </template>
-        </el-input>
-        <div class="token-info">
-          <div class="token-info-item">
-            <span class="token-info-label">{{ $t('tokenApiUrl') }}:</span>
-            <code>/api/token/email/latest?token={{ tokenValue }}&size=10</code>
+        <template v-if="tokenValue">
+          <el-input v-model="tokenValue" readonly>
+            <template #append>
+              <el-button @click="copyToken">{{ $t('copy') }}</el-button>
+            </template>
+          </el-input>
+          <div class="token-info">
+            <div class="token-info-item">
+              <span class="token-info-label">{{ $t('tokenQueryUrl') }}:</span>
+              <div class="token-url-row">
+                <el-input v-model="tokenUrl" readonly size="small" />
+                <el-button size="small" @click="copyTokenUrl">{{ $t('copyUrl') }}</el-button>
+              </div>
+            </div>
+            <div class="token-info-item">
+              <span class="token-info-label">{{ $t('tokenCurlExample') }}:</span>
+              <code>curl &quot;{{ tokenUrl }}&quot;</code>
+            </div>
+            <div class="token-info-item">
+              <span class="token-info-label">{{ $t('tokenUsage') }}:</span>
+              <span>{{ $t('tokenUsageDesc') }}</span>
+            </div>
+            <div class="token-hint">{{ $t('tokenNoMailHint') }}</div>
           </div>
-          <div class="token-info-item">
-            <span class="token-info-label">{{ $t('tokenUsage') }}:</span>
-            <span>{{ $t('tokenUsageDesc') }}</span>
+          <div class="token-footer">
+            <span class="token-created" v-if="tokenCreateTime">{{ tokenCreateTime }}</span>
+            <el-button size="small" plain type="warning" @click="doCreateToken">
+              {{ $t('regenerateToken') }}
+            </el-button>
           </div>
-        </div>
+        </template>
+        <template v-else>
+          <div class="token-empty">
+            <span>{{ $t('noTokenYet') }}</span>
+            <span class="token-hint">{{ $t('tokenNotCreated') }}</span>
+          </div>
+          <div class="token-footer">
+            <el-button type="primary" @click="doCreateToken">{{ $t('tokenGenerate') }}</el-button>
+          </div>
+        </template>
       </div>
     </el-dialog>
     <el-dropdown
@@ -383,7 +408,7 @@
               </div>
             </template>
           </el-dropdown-item>
-          <el-dropdown-item @click="createUserToken(rightClickUser)" >
+          <el-dropdown-item @click="openUserToken(rightClickUser)" >
             <template #default>
               <div class="right-dropdown-item" >
                 <Icon icon="material-symbols-light:key" width="20" height="20" />
@@ -406,7 +431,7 @@
 </template>
 
 <script setup>
-import {defineOptions, h, reactive, ref, watch} from 'vue'
+import {computed, defineOptions, h, reactive, ref, watch} from 'vue'
 import {
   userList,
   userDelete,
@@ -418,7 +443,8 @@ import {
   userRestore,
   userDeleteAccount,
   userAllAccount,
-  userCreateToken
+  userCreateToken,
+  userGetToken
 } from '@/request/user.js'
 import {roleSelectUse} from "@/request/role.js";
 import {Icon} from "@iconify/vue";
@@ -648,24 +674,58 @@ function openDetails(user) {
 const tokenShow = ref(false)
 const tokenValue = ref('')
 const tokenUser = ref({})
+const tokenCreateTime = ref('')
+const tokenLoading = ref(false)
 
-function createUserToken(user) {
-  ElMessageBox.confirm(t('tokenConfirm'), {
+// 接口地址：release 环境为 /api，dev 环境为完整地址
+const apiBase = computed(() => {
+  const base = (import.meta.env.VITE_BASE_URL || '/api').replace(/\/+$/, '')
+  return /^https?:\/\//.test(base) ? base : window.location.origin + base
+})
+
+const tokenUrl = computed(() => {
+  if (!tokenValue.value) return ''
+  return `${apiBase.value}/token/email/latest?token=${encodeURIComponent(tokenValue.value)}&size=10`
+})
+
+// 打开 Token 对话框：先查已生成的 Token，不重新生成。
+function openUserToken(user) {
+  tokenUser.value = user
+  tokenValue.value = ''
+  tokenCreateTime.value = ''
+  tokenShow.value = true
+  tokenLoading.value = true
+
+  userGetToken(user.userId).then(data => {
+    if (data?.hasToken && data.token) {
+      tokenValue.value = data.token
+      tokenCreateTime.value = data.createTime || ''
+    }
+  }).catch(() => {}).finally(() => {
+    tokenLoading.value = false
+  })
+}
+
+function doCreateToken() {
+  const message = tokenValue.value ? t('tokenRegenerateConfirm') : t('tokenConfirm')
+  ElMessageBox.confirm(message, {
     confirmButtonText: t('confirm'),
     cancelButtonText: t('cancel'),
     type: 'warning'
   }).then(() => {
-    userCreateToken(user.userId).then(data => {
+    tokenLoading.value = true
+    userCreateToken(tokenUser.value.userId).then(data => {
       tokenValue.value = data.token
-      tokenUser.value = user
-      tokenShow.value = true
+      tokenCreateTime.value = data.createTime || ''
       ElMessage({
         message: t('tokenCreated'),
         type: 'success',
         plain: true
       })
+    }).finally(() => {
+      tokenLoading.value = false
     })
-  });
+  })
 }
 
 function copyToken() {
@@ -678,9 +738,20 @@ function copyToken() {
   })
 }
 
+function copyTokenUrl() {
+  navigator.clipboard.writeText(tokenUrl.value).then(() => {
+    ElMessage({
+      message: t('tokenUrlCopied'),
+      type: 'success',
+      plain: true
+    })
+  })
+}
+
 function resetTokenForm() {
   tokenValue.value = ''
   tokenUser.value = {}
+  tokenCreateTime.value = ''
 }
 
 function getAccountList(loading = false) {
@@ -1434,6 +1505,32 @@ function adjustWidth() {
         word-break: break-all;
         user-select: all;
       }
+    }
+  }
+  .token-url-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .token-hint {
+    font-size: 12px;
+    color: #909399;
+    line-height: 1.6;
+  }
+  .token-empty {
+    display: grid;
+    gap: 6px;
+    padding: 18px 0;
+    font-size: 14px;
+  }
+  .token-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    .token-created {
+      font-size: 12px;
+      color: #909399;
     }
   }
 }

@@ -10,10 +10,16 @@
           <el-select v-if="isAdmin" v-model="form.accountId" filterable remote size="small"
                       class="sender-select" :placeholder="$t('sender')" :loading="accountLoading"
                       :remote-method="searchAccounts" popper-class="sender-select-dropdown"
+                      :no-data-text="accountLoading ? $t('loading') : $t('noMatchAccount')"
                       @change="changeSenderAccount" @visible-change="handleSenderVisibleChange">
             <el-option v-for="item in allAccounts" :key="item.accountId"
-                       :label="item.userEmail + ' / ' + item.name + ' <' + item.email + '>'"
-                       :value="item.accountId"/>
+                       :label="item.name ? item.name + ' <' + item.email + '>' : item.email"
+                       :value="item.accountId">
+              <div class="sender-option">
+                <span class="sender-option-email">{{ item.email }}</span>
+                <span class="sender-option-meta">{{ item.name || item.userEmail }}</span>
+              </div>
+            </el-option>
           </el-select>
           <template v-else>
             <span class="sender-name">{{ form.name }}</span>
@@ -26,7 +32,7 @@
       </div>
       <div class="container">
         <div class="address-fields">
-          <el-input-tag  @add-tag="addTagChange" tag-type="primary" @input="value => updateSuggest('receive', value)" size="large" v-model="form.receiveEmail" >
+          <el-input-tag  @add-tag="addTagChange" tag-type="primary" @input="value => updateSuggest('receive', value)" size="large" v-model="form.receiveEmail" @focus="() => focusSuggest('receive')" >
             <template #prefix>
               <div class="item-title" >{{ $t('recipient') }}</div>
               <el-select
@@ -56,7 +62,7 @@
               </div>
             </template>
           </el-input-tag>
-          <el-input-tag v-if="form.manyType !== 'divide' && showCc" ref="ccInputRef" tag-type="primary" size="large" v-model="form.ccEmail" @input="value => updateSuggest('cc', value)" @add-tag="addCcTag">
+          <el-input-tag v-if="form.manyType !== 'divide' && showCc" ref="ccInputRef" tag-type="primary" size="large" v-model="form.ccEmail" @input="value => updateSuggest('cc', value)" @add-tag="addCcTag" @focus="() => focusSuggest('cc')">
             <template #prefix>
               <div class="item-title">{{ $t('cc') }}</div>
               <el-select
@@ -84,7 +90,7 @@
               </div>
             </template>
           </el-input-tag>
-          <el-input-tag v-if="form.manyType !== 'divide' && showBcc" ref="bccInputRef" tag-type="primary" size="large" v-model="form.bccEmail" @input="value => updateSuggest('bcc', value)" @add-tag="addBccTag">
+          <el-input-tag v-if="form.manyType !== 'divide' && showBcc" ref="bccInputRef" tag-type="primary" size="large" v-model="form.bccEmail" @input="value => updateSuggest('bcc', value)" @add-tag="addBccTag" @focus="() => focusSuggest('bcc')">
             <template #prefix>
               <div class="item-title">{{ $t('bcc') }}</div>
               <el-select
@@ -155,6 +161,7 @@
         <el-table-column property="email" :label="t('emailAccount')" >
           <template #default="props">
             <div class="email-row">{{ props.row.email }}</div>
+            <div class="email-name" v-if="props.row.name">{{ props.row.name }}</div>
           </template>
         </el-table-column>
         <el-table-column width="55" label="" >
@@ -190,6 +197,7 @@ import {formatDetailDate} from "@/utils/day.js";
 import {useSettingStore} from "@/store/setting.js";
 import {userDraftStore} from "@/store/draft.js";
 import {useWriterStore} from "@/store/writer.js";
+import {contactRecent} from "@/request/contact.js";
 import db from "@/db/db.js";
 import dayjs from "dayjs";
 import {useI18n} from "vue-i18n";
@@ -263,7 +271,42 @@ const suggestListMap = { receive: selectRecipientList, cc: ccSuggestList, bcc: b
 const suggestSelectMap = { receive: mySelect, cc: ccSelectRef, bcc: bccSelectRef }
 const suggestFieldMap = { receive: 'receiveEmail', cc: 'ccEmail', bcc: 'bccEmail' }
 
-const contacts = computed(() => writerStore.sendRecipientRecord.map(item => ({email: item})))
+// 联系人 = 本地发件记录 + 服务端收发记录（收到的发件人、发出的收件人），去重后供联想和联系人弹窗使用。
+const remoteContacts = ref([])
+let contactsLoadedAt = 0
+
+const contacts = computed(() => {
+  const list = []
+  const seen = new Set()
+
+  const push = (email, name) => {
+    email = String(email || '').trim()
+    if (!email) return
+    const key = email.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    list.push({ email, name: name || '' })
+  }
+
+  writerStore.sendRecipientRecord.forEach(item => push(item, ''))
+  remoteContacts.value.forEach(item => push(item.email, item.name))
+
+  return list
+})
+
+async function loadContacts(force = false) {
+  if (!force && Date.now() - contactsLoadedAt < 60 * 1000) {
+    return
+  }
+  try {
+    const list = await contactRecent(200)
+    remoteContacts.value = Array.isArray(list) ? list.filter(item => item && item.email) : []
+    contactsLoadedAt = Date.now()
+  } catch (e) {
+    remoteContacts.value = []
+  }
+}
+
 const togetherSendLabel = computed(() => {
   if (form.sendType === 'reply') return t('reply')
   if (form.sendType === 'forward') return t('forward')
@@ -362,18 +405,40 @@ function suggestChange(target, value) {
   form[suggestFieldMap[target]].push(value)
 }
 
+// 地址联想：支持包含匹配（不区分大小写），前缀匹配优先；输入为空时展示最近联系人。
 function updateSuggest(target, value) {
   const field = suggestFieldMap[target]
-  const list = writerStore.sendRecipientRecord.filter(item => value && !form[field].includes(item) && item.startsWith(value)).slice(0, 10)
-  suggestListMap[target].value = list
+  const keyword = String(value || '').trim().toLowerCase()
 
-  if (!suggestOpen[target] && list.length > 0) {
+  let list = contacts.value.filter(item => !form[field].includes(item.email))
+
+  if (keyword) {
+    list = list.filter(item => {
+      return item.email.toLowerCase().includes(keyword) ||
+          (item.name && item.name.toLowerCase().includes(keyword))
+    })
+    list = [...list].sort((a, b) => {
+      const aPrefix = a.email.toLowerCase().startsWith(keyword) ? 0 : 1
+      const bPrefix = b.email.toLowerCase().startsWith(keyword) ? 0 : 1
+      return aPrefix - bPrefix
+    })
+  }
+
+  const emails = list.slice(0, 12).map(item => item.email)
+  suggestListMap[target].value = emails
+
+  if (!suggestOpen[target] && emails.length > 0) {
     toggleSuggest(target)
   }
 
-  if (suggestOpen[target] && list.length === 0) {
+  if (suggestOpen[target] && emails.length === 0) {
     toggleSuggest(target)
   }
+}
+
+// 聚焦输入框时立即展示最近联系人
+function focusSuggest(target) {
+  updateSuggest(target, '')
 }
 
 function closeOpenSuggest() {
@@ -704,24 +769,51 @@ function formatImage(content) {
   return content.replace(/{{domain}}/g, toOssDomain(domain) + '/');
 }
 
+const ACCOUNT_PAGE_SIZE = 50
+let accountRequestSeq = 0
+let accountSearchTimer = null
+
 async function fetchAccounts(page, keyword) {
+    const seq = ++accountRequestSeq
     accountLoading.value = true
     try {
-        const data = await accountAll({ num: page, size: 10, text: keyword || undefined })
-        allAccounts.value = page === 1 ? data.list : allAccounts.value.concat(data.list)
-        allAccountsTotal.value = data.total
+        const data = await accountAll({ num: page, size: ACCOUNT_PAGE_SIZE, text: keyword || undefined })
+        if (seq !== accountRequestSeq) return
+        const list = Array.isArray(data?.list) ? data.list : []
+        if (page === 1) {
+            // 保留当前已选中的发件账号，避免它不在第一页时下拉显示成数字
+            const selected = allAccounts.value.find(item => item.accountId === form.accountId)
+            if (selected && !list.some(item => item.accountId === selected.accountId)) {
+                list.unshift(selected)
+            }
+        }
+        allAccounts.value = page === 1 ? list : allAccounts.value.concat(list)
+        allAccountsTotal.value = Number(data?.total) || allAccounts.value.length
         accountPage = page
     } catch (e) {
-        if (page === 1) allAccounts.value = []
+        if (seq === accountRequestSeq && page === 1) {
+            allAccounts.value = []
+            allAccountsTotal.value = 0
+        }
     } finally {
-        accountLoading.value = false
+        if (seq === accountRequestSeq) {
+            accountLoading.value = false
+        }
     }
 }
 
-function searchAccounts(keyword) {
+function searchAccounts(keyword, immediate = false) {
     accountKeyword = keyword || ''
-    accountPage = 1
-    fetchAccounts(1, accountKeyword)
+    if (accountSearchTimer) clearTimeout(accountSearchTimer)
+    const run = () => {
+        accountPage = 1
+        fetchAccounts(1, accountKeyword)
+    }
+    if (immediate) {
+        run()
+    } else {
+        accountSearchTimer = setTimeout(run, 250)
+    }
 }
 
 function loadMoreAccounts() {
@@ -729,21 +821,22 @@ function loadMoreAccounts() {
     fetchAccounts(accountPage + 1, accountKeyword)
 }
 
+// 下拉列表在 popper 中，scroll 事件不冒泡，用捕获阶段监听 document 才可靠。
 function handleDropdownScroll(event) {
-    const { scrollTop, scrollHeight, clientHeight } = event.target
-    if (scrollHeight - scrollTop - clientHeight < 30) loadMoreAccounts()
+    const target = event.target
+    if (!target || !target.classList || !target.classList.contains('el-select-dropdown__wrap')) return
+    if (!target.closest('.sender-select-dropdown')) return
+    const { scrollTop, scrollHeight, clientHeight } = target
+    if (scrollHeight - scrollTop - clientHeight <= 40) loadMoreAccounts()
 }
 
 function handleSenderVisibleChange(visible) {
     if (visible) {
-        if (!allAccounts.value.length || accountKeyword) searchAccounts(accountKeyword)
-        nextTick(() => {
-            const wrap = document.querySelector('.sender-select-dropdown .el-select-dropdown__wrap')
-            if (wrap) wrap.addEventListener('scroll', handleDropdownScroll)
-        })
+        // 每次打开都从第一页加载，避免残留上次搜索的关键字
+        searchAccounts('', true)
+        document.addEventListener('scroll', handleDropdownScroll, true)
     } else {
-        const wrap = document.querySelector('.sender-select-dropdown .el-select-dropdown__wrap')
-        if (wrap) wrap.removeEventListener('scroll', handleDropdownScroll)
+        document.removeEventListener('scroll', handleDropdownScroll, true)
     }
 }
 
@@ -756,8 +849,9 @@ function changeSenderAccount(accountId) {
 }
 
 function open() {
+  loadContacts()
   if (isAdmin.value) {
-    searchAccounts('')
+    searchAccounts('', true)
     const current = allAccounts.value.find(item => item.accountId === accountStore.currentAccount.accountId)
     if (!current && accountStore.currentAccount.accountId) {
       allAccounts.value.unshift({
@@ -788,7 +882,8 @@ function open() {
 }
 
 async function openDraft(draft) {
-  if (isAdmin.value) await searchAccounts('')
+  loadContacts()
+  if (isAdmin.value) searchAccounts('', true)
   Object.assign(form, {...draft, manyType: draft.manyType || 'together'})
   form.ccEmail = draft.ccEmail || []
   form.bccEmail = draft.bccEmail || []
@@ -815,8 +910,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeyDown);
-  const wrap = document.querySelector('.sender-select-dropdown .el-select-dropdown__wrap')
-  if (wrap) wrap.removeEventListener('scroll', handleDropdownScroll)
+  document.removeEventListener('scroll', handleDropdownScroll, true)
+  if (accountSearchTimer) clearTimeout(accountSearchTimer)
 });
 
 function close() {
@@ -882,6 +977,33 @@ function close() {
 
 </script>
 <style>
+.sender-select-dropdown .el-select-dropdown__item {
+  height: 46px;
+  line-height: 1.25;
+}
+
+.sender-option {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+
+.sender-option-email {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sender-option-meta {
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .write-select .el-select-dropdown__list {
   padding: 4px 4px !important;
 }
@@ -890,7 +1012,7 @@ function close() {
 }
 
 .write-select .el-select-dropdown {
-  min-width: 0 !important;
+  min-width: 240px !important;
 }
 </style>
 <style scoped lang="scss">
@@ -1087,6 +1209,14 @@ function close() {
 }
 
 .email-row {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.email-name {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

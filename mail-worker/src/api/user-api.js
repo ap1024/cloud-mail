@@ -56,6 +56,23 @@ app.delete('/user/deleteAccount', async (c) => {
 	return c.json(result.ok());
 });
 
+// 管理员查看某个用户已生成的 Token（不存在时返回 hasToken=false，前端再决定是否生成）。
+app.get('/user/token', async (c) => {
+	const userRow = await userService.selectById(c, userContext.getUserId(c));
+
+	if (userRow.email !== c.env.admin) {
+		throw new BizError(t('adminOnly'), 403);
+	}
+
+	const { userId } = c.req.query();
+	if (!userId) {
+		throw new BizError(t('notExistUser'), 404);
+	}
+
+	const data = await userService.getUserToken(c, Number(userId));
+	return c.json(result.ok(data ? { hasToken: true, ...data } : { hasToken: false }));
+});
+
 app.put('/user/createToken', async (c) => {
 	const userRow = await userService.selectById(c, userContext.getUserId(c));
 
@@ -65,7 +82,7 @@ app.put('/user/createToken', async (c) => {
 
 	const { userId } = await c.req.json();
 	const data = await userService.createUserToken(c, Number(userId));
-	return c.json(result.ok(data));
+	return c.json(result.ok({ hasToken: true, ...data }));
 });
 
 

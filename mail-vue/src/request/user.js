@@ -45,3 +45,8 @@ export function userDeleteAccount(accountId) {
 export function userCreateToken(userId) {
     return http.put('/user/createToken', {userId})
 }
+
+// 查询用户已生成的 Token（不会重新生成）
+export function userGetToken(userId) {
+    return http.get('/user/token', {params: {userId}})
+}

@@ -395,11 +395,22 @@ const en = {
     notOwner: 'Base email does not belong to you',
     apiToken: 'API Token',
     tokenCreated: 'Token created',
-    tokenConfirm: 'This will generate a new API Token for this user. The old token will be invalidated. Continue?',
+    tokenConfirm: 'A new API Token will be generated for this user. Replace it in your scripts afterwards. Continue?',
+    tokenGenerate: 'Generate token',
     tokenCopied: 'Token copied to clipboard',
     tokenApiUrl: 'API URL',
     tokenUsage: 'Usage',
     tokenUsageDesc: 'GET request, append token to URL params to fetch the user latest emails',
+    noMatchAccount: 'No matching account',
+    noTokenYet: 'This user has no API Token yet',
+    tokenNotCreated: 'No token yet. Generate one to see the query URL.',
+    regenerateToken: 'Regenerate',
+    tokenRegenerateConfirm: 'The old token will remain usable after regeneration, but you should switch to the new token. Continue?',
+    tokenQueryUrl: 'Query URL (open in browser or call from your program)',
+    copyUrl: 'Copy URL',
+    tokenUrlCopied: 'Query URL copied to clipboard',
+    tokenCurlExample: 'cURL example',
+    tokenNoMailHint: 'total=0 means this user has no mail matching the filter. Use size, type and email params to widen the scope.',
 }
 
 export default en

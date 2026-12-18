@@ -48,6 +48,7 @@ const zh = {
 	notExistUser: '输入的邮箱不存在',
 	isDelUser: '该邮箱已被注销',
 	isBanUser: '该邮箱已被禁用',
+	tokenUserBanned: '该邮箱已被禁用，Token 无法继续读取邮件',
 	regKeyUseCount: '使用次数不能为空',
 	emptyRegKeyExpire: '有效时间不能为空',
 	isExistRegKye: '注册码已存在',

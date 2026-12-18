@@ -257,7 +257,7 @@ const accountService = {
 
 	// 管理员视角：分页查询全部未删除账号，附所属用户邮箱，支持关键字搜索。
 	async selectAllAccountPage(c, { text, size = 10, num = 1 }) {
-		size = Math.min(Math.max(Number(size) || 10, 1), 30);
+		size = Math.min(Math.max(Number(size) || 10, 1), 100);
 		num = Math.max(Number(num) || 1, 1);
 
 		const conditions = [eq(account.isDel, isDel.NORMAL)];

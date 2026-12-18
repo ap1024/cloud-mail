@@ -438,25 +438,44 @@ const userService = {
 
 	},
 
-	// 为用户生成 API Token，存入 KV；重新生成会覆盖旧 Token。
+	// 生成 URL 安全的 Token（base64url：不含 + / =），避免拼进 URL 后被转义导致查询失败。
+	generateUserToken() {
+		const array = new Uint8Array(32);
+		crypto.getRandomValues(array);
+		return btoa(String.fromCharCode(...array))
+			.replace(/\+/g, '-')
+			.replace(/\//g, '_')
+			.replace(/=+$/, '');
+	},
+
+	// 为用户生成 API Token，存入 KV；重新生成会覆盖旧 Token（旧 Token 的查询映射保留，已接入的脚本不会立即失效）。
 	async createUserToken(c, userId) {
 		const userRow = await this.selectById(c, userId);
 		if (!userRow || userRow.isDel === isDel.DELETE) {
 			throw new BizError(t('notExistUser'), 404);
 		}
 
-		const array = new Uint8Array(32);
-		crypto.getRandomValues(array);
-		const token = btoa(String.fromCharCode(...array));
+		const token = this.generateUserToken();
 
 		const tokenData = {
 			token,
+			userId: userRow.userId,
+			email: userRow.email,
 			createTime: dayjs().format('YYYY-MM-DD HH:mm:ss')
 		};
 
 		await c.env.kv.put(KvConst.USER_TOKEN + userId, JSON.stringify(tokenData));
-		await c.env.kv.put('token_lookup:' + token, String(userId));
+		await c.env.kv.put(KvConst.TOKEN_LOOKUP + token, String(userId));
 
+		return tokenData;
+	},
+
+	// 查询用户当前已生成的 Token，不重新生成。
+	async getUserToken(c, userId) {
+		const tokenData = await c.env.kv.get(KvConst.USER_TOKEN + userId, { type: 'json' });
+		if (!tokenData || !tokenData.token) {
+			return null;
+		}
 		return tokenData;
 	},
 
