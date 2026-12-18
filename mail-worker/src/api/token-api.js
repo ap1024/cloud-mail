@@ -9,7 +9,6 @@ import user from '../entity/user';
 import { emailConst, isDel, userConst } from '../const/entity-const';
 import KvConst from '../const/kv-const';
 import { and, count, desc, eq, ne, sql } from 'drizzle-orm';
-import { EMAIL_LIST_TEXT_LEN } from '../lib/email-list-columns';
 import emailUtils from '../utils/email-utils';
 import rateLimit from '../utils/rate-limit';
 
@@ -134,17 +133,26 @@ app.get('/token/email/latest', async (c) => {
 		status: email.status,
 		createTime: email.createTime,
 		unread: email.unread,
+		// 完整返回：text 为纯文本正文，content 为 HTML 原文（含标签）。
 		text: email.text,
+		content: email.content,
 	}).from(email)
 		.where(where)
 		.orderBy(desc(email.emailId))
 		.limit(pageSize)
 		.all();
 
+	// 正文里的内嵌图片存的是 {{domain}}+key 占位符，替换为可直接访问的 /oss/ 地址。
+	const ossBase = new URL(c.req.url).origin + '/oss/';
+
 	for (const item of list) {
-		const raw = emailUtils.formatText(item.text) || '';
-		item.listText = raw.replace(/\s+/g, ' ').trim().slice(0, EMAIL_LIST_TEXT_LEN);
-		delete item.text;
+		// 完整正文，不做任何截断
+		item.text = emailUtils.formatText(item.text) || '';
+		item.content = item.content
+			? String(item.content).replace(/\{\{domain\}\}/g, ossBase)
+			: '';
+		// listText = 完整纯文本正文；text 为空（纯 HTML 邮件）时从 content 提取纯文本
+		item.listText = item.text || emailUtils.htmlToListText(item.content);
 	}
 
 	// total 便于排查「Token 正常但查不到邮件」：为 0 说明该用户邮箱确实没有符合条件的邮件。
